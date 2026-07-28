@@ -32,17 +32,16 @@ export class TransferManager {
     this.onReceiveCompleteCallback = callback;
   }
 
-  public async initiateSync(peerId: string, filePath: string, checksum: string) {
-    const filename = path.basename(filePath);
+  public async initiateSync(peerId: string, filePath: string, checksum: string, relativePath: string) {
     if (!fs.existsSync(filePath)) return;
 
     const stat = await fs.promises.stat(filePath);
 
-    console.log(`[Transfer] Initiating Diff-Sync of ${filename} to ${peerId} (Size: ${stat.size} bytes)`);
+    console.log(`[Transfer] Initiating Diff-Sync of ${relativePath} to ${peerId} (Size: ${stat.size} bytes)`);
 
     const initMsg = {
       type: 'SYNC_INIT',
-      filename,
+      filename: relativePath,
       mtime: stat.mtimeMs,
       totalSize: stat.size,
       checksum
@@ -81,6 +80,9 @@ export class TransferManager {
 
     if (msg.type === 'SYNC_INIT') {
       const destPath = path.join(this.syncDir, msg.filename);
+      const destDir = path.dirname(destPath);
+      await fs.promises.mkdir(destDir, { recursive: true });
+
       let blockHashes: string[] = [];
       let localMtime = 0;
 
@@ -88,9 +90,6 @@ export class TransferManager {
          const stat = await fs.promises.stat(destPath);
          localMtime = stat.mtimeMs;
          
-         // Skip if we already have the exact same file
-         // For brevity in transfer.ts, we can compute the checksum:
-         const hash = crypto.createHash('sha256');
          const fileBuffer = await fs.promises.readFile(destPath);
          const localChecksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
          

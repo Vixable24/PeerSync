@@ -82,12 +82,12 @@ async function main() {
 
   const broadcastFile = async (filepath: string) => {
     const relativePath = path.relative(SYNC_DIR, filepath);
-    if (ig.ignores(relativePath) || relativePath.endsWith('.tmp') || relativePath.includes('.conflict-')) {
+    const relativePathPosix = relativePath.split(path.sep).join(path.posix.sep);
+    if (ig.ignores(relativePathPosix) || relativePathPosix.endsWith('.tmp') || relativePathPosix.includes('.conflict-')) {
       return; // Ignored explicitly or implicitly (tmp/conflict files)
     }
 
-    const filename = path.basename(filepath);
-    if (transfer.isReceiving(filename)) return;
+    if (transfer.isReceiving(relativePathPosix)) return;
 
     if (fs.existsSync(filepath)) {
       try {
@@ -97,10 +97,10 @@ async function main() {
         const checksum = await calculateChecksum(filepath);
         const peers = network.getConnectedPeers();
         for (const peerId of peers) {
-          await transfer.initiateSync(peerId, filepath, checksum);
+          await transfer.initiateSync(peerId, filepath, checksum, relativePathPosix);
         }
       } catch (err) {
-        console.error(`[System] Error broadcasting file ${filename}:`, err);
+        console.error(`[System] Error broadcasting file ${relativePathPosix}:`, err);
       }
     }
   };
@@ -109,7 +109,7 @@ async function main() {
   const watcher = chokidar.watch(SYNC_DIR, {
     ignored: (p: string) => {
       const stats = fs.existsSync(p) ? fs.statSync(p) : null;
-      const rel = path.relative(SYNC_DIR, p);
+      const rel = path.relative(SYNC_DIR, p).split(path.sep).join(path.posix.sep);
       if (rel && ig.ignores(rel)) return true;
       if (path.basename(p).endsWith('.tmp')) return true;
       if (path.basename(p).includes('.conflict-')) return true;
@@ -127,14 +127,26 @@ async function main() {
     broadcastFile(filePath);
   });
 
+  const collectFilesRecursively = (dir: string): string[] => {
+    const results: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...collectFilesRecursively(fullPath));
+      } else if (entry.isFile()) {
+        results.push(fullPath);
+      }
+    }
+    return results;
+  };
+
   // Keep a periodic reconciliation for newly connected peers or missed events
   setInterval(async () => {
     const peers = network.getConnectedPeers();
     if (peers.length === 0) return;
 
-    const files = fs.readdirSync(SYNC_DIR);
-    for (const file of files) {
-      const filePath = path.join(SYNC_DIR, file);
+    const files = collectFilesRecursively(SYNC_DIR);
+    for (const filePath of files) {
       broadcastFile(filePath);
     }
   }, 10000); // 10 seconds
